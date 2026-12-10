@@ -7,17 +7,53 @@
   <script src="https://cdn.tailwindcss.com"></script>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
-  <div class="max-w-6xl mx-auto px-4 py-8">
+  <!-- Login Screen -->
+  <div id="loginScreen" class="min-h-screen flex items-center justify-center px-4 hidden">
+    <div class="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl">
+      <h1 class="text-xl font-bold text-white">Server Port Radar</h1>
+      <p class="text-xs text-slate-400 mt-1 mb-5">Masukkan password untuk mengakses daftar port server.</p>
+
+      <form id="loginForm" onsubmit="handleLogin(event)" class="space-y-4">
+        <div>
+          <label for="passwordInput" class="block text-xs font-medium text-slate-300 mb-1.5">
+            Password
+          </label>
+          <input
+            id="passwordInput"
+            type="password"
+            required
+            autocomplete="current-password"
+            placeholder="Masukkan password..."
+            class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+          />
+        </div>
+        <div id="loginError" class="text-xs text-red-400 hidden"></div>
+        <button
+          id="loginBtn"
+          type="submit"
+          class="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium rounded-lg transition"
+        >
+          Masuk
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Main Dashboard -->
+  <div id="dashboardScreen" class="max-w-6xl mx-auto px-4 py-8 hidden">
     <!-- Header -->
     <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-8">
       <div>
         <h1 class="text-2xl font-bold tracking-tight text-white">Server Port Radar</h1>
         <p class="text-sm text-slate-400">Audit real-time seluruh port aktif di Host OS & Docker Container</p>
       </div>
-      <div class="flex items-center gap-3">
+      <div class="flex items-center gap-3 flex-wrap">
         <span id="lastUpdated" class="text-xs text-slate-400">Memuat...</span>
         <button onclick="fetchPorts()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium rounded-lg transition">
           Refresh Sekarang
+        </button>
+        <button onclick="handleLogout()" class="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-medium rounded-lg transition">
+          Logout
         </button>
       </div>
     </div>
@@ -67,16 +103,89 @@
       </select>
     </div>
 
-    <!-- Port List (Card Layout) -->
+    <!-- Port List -->
     <div id="portList" class="space-y-3"></div>
   </div>
 
   <script>
     let allPorts = [];
 
+    function showLogin(message = '') {
+      document.getElementById('dashboardScreen').classList.add('hidden');
+      document.getElementById('loginScreen').classList.remove('hidden');
+      const errEl = document.getElementById('loginError');
+      if (message) {
+        errEl.textContent = message;
+        errEl.classList.remove('hidden');
+      } else {
+        errEl.textContent = '';
+        errEl.classList.add('hidden');
+      }
+      setTimeout(() => document.getElementById('passwordInput')?.focus(), 50);
+    }
+
+    function showDashboard() {
+      document.getElementById('loginScreen').classList.add('hidden');
+      document.getElementById('dashboardScreen').classList.remove('hidden');
+    }
+
+    async function handleLogin(e) {
+      e.preventDefault();
+      const input = document.getElementById('passwordInput');
+      const btn = document.getElementById('loginBtn');
+      btn.disabled = true;
+      btn.textContent = 'Memeriksa...';
+
+      try {
+        const res = await fetch('/api/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: input.value }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showLogin(data.error || 'Gagal login');
+          return;
+        }
+        input.value = '';
+        showDashboard();
+        await fetchPorts();
+      } catch (err) {
+        showLogin('Terjadi kesalahan jaringan: ' + err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Masuk';
+      }
+    }
+
+    async function handleLogout() {
+      await fetch('/api/logout', { method: 'POST' });
+      allPorts = [];
+      showLogin();
+    }
+
+    async function initAuth() {
+      try {
+        const res = await fetch('/api/auth-status');
+        const status = await res.json();
+        if (status.passwordRequired && !status.authenticated) {
+          showLogin();
+          return;
+        }
+        showDashboard();
+        await fetchPorts();
+      } catch {
+        showLogin();
+      }
+    }
+
     async function fetchPorts() {
       try {
         const res = await fetch('/api/ports');
+        if (res.status === 401) {
+          showLogin('Sesi berakhir atau belum login.');
+          return;
+        }
         const data = await res.json();
         if (data.error) throw new Error(data.error);
 
@@ -165,7 +274,7 @@
         .join('');
     }
 
-    fetchPorts();
+    initAuth();
   </script>
 </body>
 </html>
