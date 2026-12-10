@@ -1,0 +1,11 @@
+services:
+  port-radar:
+    build: .
+    container_name: port-radar
+    restart: unless-stopped
+    network_mode: "host"
+    pid: "host"
+    environment:
+      - PORT=8787
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
