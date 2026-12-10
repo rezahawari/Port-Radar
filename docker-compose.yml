@@ -3,10 +3,8 @@ services:
     build: .
     container_name: port-radar
     restart: unless-stopped
+    privileged: true
     pid: "host"
-    cap_add:
-      - SYS_PTRACE
-      - SYS_ADMIN
     environment:
       - PORT=8787
       - HOST_PROC=/host/proc
