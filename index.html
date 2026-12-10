@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="id" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Server Port Radar</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
+  <div class="max-w-6xl mx-auto px-4 py-8">
+    <!-- Header -->
+    <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 mb-8">
+      <div>
+        <h1 class="text-2xl font-bold tracking-tight text-white">Server Port Radar</h1>
+        <p class="text-sm text-slate-400">Audit real-time seluruh port aktif di Host OS & Docker Container</p>
+      </div>
+      <div class="flex items-center gap-3">
+        <span id="lastUpdated" class="text-xs text-slate-400">Memuat...</span>
+        <button onclick="fetchPorts()" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium rounded-lg transition">
+          Refresh Sekarang
+        </button>
+      </div>
+    </div>
+
+    <!-- Summary Cards -->
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div class="text-xs uppercase tracking-wider text-slate-400">Total Port Aktif</div>
+        <div id="totalCount" class="text-3xl font-bold text-white mt-1">-</div>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div class="text-xs uppercase tracking-wider text-sky-400">Port Docker</div>
+        <div id="dockerCount" class="text-3xl font-bold text-sky-400 mt-1">-</div>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+        <div class="text-xs uppercase tracking-wider text-emerald-400">Port Luar Docker (Native)</div>
+        <div id="nativeCount" class="text-3xl font-bold text-emerald-400 mt-1">-</div>
+      </div>
+    </div>
+
+    <!-- Filter & Search -->
+    <div class="flex flex-col sm:flex-row gap-3 mb-6">
+      <input
+        id="searchInput"
+        type="text"
+        placeholder="Cari nomor port (misal: 8080), nama container, atau proses..."
+        oninput="renderList()"
+        class="flex-1 bg-slate-900 border border-slate-800 rounded-lg px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+      />
+      <select
+        id="sourceFilter"
+        onchange="renderList()"
+        class="bg-slate-900 border border-slate-800 rounded-lg px-4 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500"
+      >
+        <option value="ALL">Semua Sumber</option>
+        <option value="Docker">Docker Saja</option>
+        <option value="Host / Native">Luar Docker (Native) Saja</option>
+      </select>
+      <select
+        id="exposureFilter"
+        onchange="renderList()"
+        class="bg-slate-900 border border-slate-800 rounded-lg px-4 py-2.5 text-sm text-white focus:outline-none focus:border-indigo-500"
+      >
+        <option value="ALL">Semua Bind IP</option>
+        <option value="PUBLIC">Terbuka Publik (0.0.0.0 / ::)</option>
+        <option value="LOCAL">Lokal Saja (127.0.0.1)</option>
+      </select>
+    </div>
+
+    <!-- Port List (Card Layout) -->
+    <div id="portList" class="space-y-3"></div>
+  </div>
+
+  <script>
+    let allPorts = [];
+
+    async function fetchPorts() {
+      try {
+        const res = await fetch('/api/ports');
+        const data = await res.json();
+        if (data.error) throw new Error(data.error);
+
+        allPorts = data.ports || [];
+        document.getElementById('totalCount').textContent = data.totalListening;
+        document.getElementById('dockerCount').textContent = data.dockerCount;
+        document.getElementById('nativeCount').textContent = data.nativeCount;
+        document.getElementById('lastUpdated').textContent =
+          'Update: ' + new Date(data.updatedAt).toLocaleTimeString('id-ID');
+
+        renderList();
+      } catch (err) {
+        document.getElementById('portList').innerHTML = `
+          <div class="p-4 bg-red-950/50 border border-red-800 rounded-xl text-red-300 text-sm">
+            Error memuat data: ${err.message}
+          </div>`;
+      }
+    }
+
+    function renderList() {
+      const q = document.getElementById('searchInput').value.toLowerCase().trim();
+      const sourceFilter = document.getElementById('sourceFilter').value;
+      const exposureFilter = document.getElementById('exposureFilter').value;
+
+      const filtered = allPorts.filter((item) => {
+        if (sourceFilter !== 'ALL' && item.source !== sourceFilter) return false;
+        if (exposureFilter === 'PUBLIC' && !item.isPublic) return false;
+        if (exposureFilter === 'LOCAL' && item.isPublic) return false;
+
+        if (!q) return true;
+        const containerNames = item.containers.map((c) => c.name.toLowerCase()).join(' ');
+        return (
+          String(item.port).includes(q) ||
+          item.processName.toLowerCase().includes(q) ||
+          item.bindIp.toLowerCase().includes(q) ||
+          containerNames.includes(q)
+        );
+      });
+
+      const container = document.getElementById('portList');
+      if (filtered.length === 0) {
+        container.innerHTML = `<div class="text-center py-10 text-slate-500 text-sm">Tidak ada port yang cocok dengan filter.</div>`;
+        return;
+      }
+
+      container.innerHTML = filtered
+        .map((item) => {
+          const isDocker = item.source === 'Docker';
+          const badgeClass = isDocker
+            ? 'bg-sky-500/15 text-sky-400 border-sky-500/30'
+            : 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30';
+
+          const exposureBadge = item.isPublic
+            ? '<span class="px-2 py-0.5 text-xs rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">0.0.0.0 / Publik</span>'
+            : '<span class="px-2 py-0.5 text-xs rounded bg-slate-800 text-slate-400 border border-slate-700">Localhost</span>';
+
+          const containerInfo =
+            item.containers.length > 0
+              ? item.containers
+                  .map(
+                    (c) =>
+                      `<div class="mt-2 text-xs text-sky-300 bg-sky-950/40 border border-sky-900/60 rounded-lg px-3 py-1.5">
+                        Container: <span class="font-semibold">${c.name}</span> <span class="text-slate-400">(${c.image})</span> — <span class="font-mono text-slate-300">${c.ports}</span>
+                      </div>`
+                  )
+                  .join('')
+              : '';
+
+          return `
+            <div class="bg-slate-900/90 border border-slate-800 hover:border-slate-700 rounded-xl p-4 transition">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div class="flex items-center gap-3 flex-wrap">
+                  <span class="text-xl font-mono font-bold text-white">:${item.port}</span>
+                  <span class="px-2 py-0.5 text-xs font-mono rounded bg-slate-800 text-slate-300">${item.proto}</span>
+                  <span class="px-2.5 py-0.5 text-xs font-medium rounded-full border ${badgeClass}">${item.source}</span>
+                  ${exposureBadge}
+                </div>
+                <div class="text-xs font-mono text-slate-400">
+                  Bind: <span class="text-slate-200">${item.bindIp}:${item.port}</span> • Proses: <span class="text-slate-200">${item.processName}</span> (PID ${item.pid})
+                </div>
+              </div>
+              ${containerInfo}
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    fetchPorts();
+  </script>
+</body>
+</html>
