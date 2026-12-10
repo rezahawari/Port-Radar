@@ -133,45 +133,70 @@ async function getDockerContainers() {
 }
 
 async function getHostPorts() {
-  const procBase = await fs.stat(HOST_PROC).then(() => HOST_PROC).catch(() => null);
-  if (procBase) {
+  try {
+    // Masuk ke network namespace PID 1 (host) untuk melihat seluruh port aktif di server
+    const { stdout } = await execAsync('nsenter -t 1 -n -- ss -tulpnH');
     const inodeMap = await mapInodeToProcess();
-    const sources = [
-      parseProcNetFile(path.join(procBase, 'net/tcp'), 'TCP', false, inodeMap),
-      parseProcNetFile(path.join(procBase, 'net/tcp6'), 'TCP6', true, inodeMap),
-      parseProcNetFile(path.join(procBase, 'net/udp'), 'UDP', false, inodeMap),
-      parseProcNetFile(path.join(procBase, 'net/udp6'), 'UDP6', true, inodeMap),
-    ];
-    const nested = await Promise.all(sources);
-    return nested.flat();
-  }
 
-  // Fallback jika tanpa HOST_PROC
-  const { stdout } = await execAsync('ss -tulpnH');
-  return stdout
-    .trim()
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => {
-      const parts = line.trim().split(/\s+/);
-      const proto = (parts[0] || 'TCP').toUpperCase();
-      const state = parts[1] || 'LISTEN';
-      const localAddr = parts[4] || '';
-      const lastColon = localAddr.lastIndexOf(':');
-      const bindIp = lastColon !== -1 ? localAddr.substring(0, lastColon) : '0.0.0.0';
-      const port = lastColon !== -1 ? parseInt(localAddr.substring(lastColon + 1), 10) : 0;
-      const procMatch = parts.slice(6).join(' ').match(/\("([^"]+)",pid=(\d+)/);
-      return {
-        proto,
-        state,
-        bindIp,
-        port,
-        processName: procMatch ? procMatch[1] : 'unknown',
-        pid: procMatch ? procMatch[2] : '-',
-        isPublic: bindIp === '0.0.0.0' || bindIp === '::' || bindIp === '[::]',
-      };
-    })
-    .filter((item) => item.port > 0);
+    return stdout
+      .trim()
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => {
+        const parts = line.trim().split(/\s+/);
+        const proto = (parts[0] || 'TCP').toUpperCase();
+        const state = parts[1] || 'LISTEN';
+        const localAddr = parts[4] || '';
+        const lastColon = localAddr.lastIndexOf(':');
+        const bindIp = lastColon !== -1 ? localAddr.substring(0, lastColon) : '0.0.0.0';
+        const port = lastColon !== -1 ? parseInt(localAddr.substring(lastColon + 1), 10) : 0;
+
+        // Ambil info proses dari output ss jika ada, atau fallback ke inodeMap dari /host/proc
+        const procRaw = parts.slice(6).join(' ');
+        const procMatch = procRaw.match(/\("([^"]+)",pid=(\d+),fd=(\d+)\)/) ||
+                        procRaw.match(/\("([^"]+)",pid=(\d+)/);
+
+        let processName = procMatch ? procMatch[1] : 'unknown';
+        let pid = procMatch ? procMatch[2] : '-';
+
+        const inodeMatch = procRaw.match(/ino:(\d+)/);
+        if (processName === 'unknown' && inodeMatch && inodeMap.has(inodeMatch[1])) {
+          const mapped = inodeMap.get(inodeMatch[1]);
+          processName = mapped.processName;
+          pid = mapped.pid;
+        }
+
+        return {
+          proto,
+          state,
+          bindIp,
+          port,
+          processName,
+          pid,
+          isPublic:
+            bindIp === '0.0.0.0' ||
+            bindIp === '::' ||
+            bindIp === '[::]' ||
+            bindIp === '*',
+        };
+      })
+      .filter((item) => item.port > 0);
+  } catch (err) {
+    // Fallback ke /host/proc jika nsenter tidak diizinkan
+    const procBase = await fs.stat(HOST_PROC).then(() => HOST_PROC).catch(() => null);
+    if (procBase) {
+      const inodeMap = await mapInodeToProcess();
+      const sources = [
+        parseProcNetFile(path.join(procBase, 'net/tcp'), 'TCP', false, inodeMap),
+        parseProcNetFile(path.join(procBase, 'net/tcp6'), 'TCP6', true, inodeMap),
+        parseProcNetFile(path.join(procBase, 'net/udp'), 'UDP', false, inodeMap),
+        parseProcNetFile(path.join(procBase, 'net/udp6'), 'UDP6', true, inodeMap),
+      ];
+      const nested = await Promise.all(sources);
+      return nested.flat();
+    }
+    throw new Error(`Gagal membaca port host: ${err.message}`);
+  }
 }
 
 app.get('/api/ports', async (req, res) => {
