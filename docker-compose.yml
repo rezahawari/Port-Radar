@@ -3,9 +3,10 @@ services:
     build: .
     container_name: port-radar
     restart: unless-stopped
-    network_mode: "host"
     pid: "host"
     environment:
       - PORT=8787
+      - HOST_PROC=/host/proc
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /proc:/host/proc:ro
